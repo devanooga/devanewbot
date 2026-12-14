@@ -17,6 +17,7 @@
             <v-btn variant="tonal" :loading="loading" @click="load">Search</v-btn>
             <v-switch v-model="showHidden" label="Show hidden" color="primary" density="compact" hide-details />
             <v-btn variant="tonal" prepend-icon="mdi-message-minus" to="/admin/moderation/remove">Remove messages</v-btn>
+            <v-btn variant="tonal" prepend-icon="mdi-import" @click="openImport">Import from list</v-btn>
             <v-btn color="primary" prepend-icon="mdi-plus" @click="openCreate">Log an action</v-btn>
         </v-card-title>
 
@@ -105,6 +106,112 @@
         </v-card>
     </v-dialog>
 
+    <v-dialog v-model="importing" max-width="1000" :fullscreen="smAndDown" scrollable>
+        <v-card>
+            <v-card-title>Import from administrative-actions.md</v-card-title>
+            <v-card-subtitle v-if="preview">
+                {{ preview.listRows }} rows · {{ preview.alreadyLogged }} already in the log
+            </v-card-subtitle>
+            <v-card-text class="pa-0">
+                <div v-if="!preview" class="py-8 text-center">
+                    <v-progress-circular indeterminate color="primary" />
+                </div>
+                <div v-else-if="importRows.length === 0" class="py-8 text-center text-medium-emphasis">
+                    Nothing new in the list.
+                </div>
+                <v-table v-else-if="!smAndDown">
+                    <thead>
+                        <tr>
+                            <th></th>
+                            <th>When</th>
+                            <th>Action</th>
+                            <th>Reason</th>
+                            <th>Administrator</th>
+                            <th>Change</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="row in importRows" :key="row.key" class="import-row">
+                            <td>
+                                <v-checkbox-btn
+                                    v-model="selectedKeys"
+                                    :value="row.key"
+                                    color="primary"
+                                    :aria-label="row.existing ? 'Update this entry' : 'Add this entry'"
+                                />
+                            </td>
+                            <td class="text-no-wrap">
+                                <div v-if="row.was.occurredAt" class="replaced">{{ when(row.was.occurredAt) }}</div>
+                                {{ when(row.occurredAt) }}
+                            </td>
+                            <td>
+                                <div v-if="row.was.action" class="wrap replaced"><InlineText :text="row.was.action" /></div>
+                                <div class="wrap"><InlineText :text="row.action" /></div>
+                                <div class="text-caption text-medium-emphasis">{{ kindLabel(row.kind) }}</div>
+                            </td>
+                            <td>
+                                <div v-if="row.was.reason" class="wrap replaced"><InlineText :text="row.was.reason" /></div>
+                                <div class="wrap"><InlineText :text="row.reason" /></div>
+                            </td>
+                            <td>
+                                <div v-if="row.was.administrator" class="replaced">{{ row.was.administrator }}</div>
+                                {{ row.administrator }}
+                            </td>
+                            <td>
+                                <v-chip size="small" variant="tonal" :color="row.existing ? 'warning' : 'success'">
+                                    {{ row.existing ? "Changed" : "New" }}
+                                </v-chip>
+                            </td>
+                        </tr>
+                    </tbody>
+                </v-table>
+                <div v-else>
+                    <label v-for="row in importRows" :key="row.key" class="import-card d-flex ga-2 px-4 py-3">
+                        <v-checkbox-btn v-model="selectedKeys" :value="row.key" color="primary" class="flex-0-0" />
+                        <div class="import-card-body d-flex flex-column ga-1">
+                            <div class="d-flex flex-wrap align-center ga-2 text-caption text-medium-emphasis">
+                                <v-chip size="small" variant="tonal" :color="row.existing ? 'warning' : 'success'">
+                                    {{ row.existing ? "Changed" : "New" }}
+                                </v-chip>
+                                <span v-if="row.was.occurredAt" class="replaced">{{ when(row.was.occurredAt) }}</span>
+                                <span>{{ when(row.occurredAt) }}</span>
+                            </div>
+                            <div>
+                                <div v-if="row.was.action" class="wrap replaced"><InlineText :text="row.was.action" /></div>
+                                <div class="wrap font-weight-medium"><InlineText :text="row.action" /></div>
+                                <div class="text-caption text-medium-emphasis">{{ kindLabel(row.kind) }}</div>
+                            </div>
+                            <div>
+                                <div v-if="row.was.reason" class="wrap replaced"><InlineText :text="row.was.reason" /></div>
+                                <div class="wrap"><InlineText :text="row.reason" /></div>
+                            </div>
+                            <div class="text-body-2">
+                                <span v-if="row.was.administrator" class="replaced">{{ row.was.administrator }}</span>
+                                {{ row.administrator }}
+                            </div>
+                        </div>
+                    </label>
+                </div>
+            </v-card-text>
+            <v-card-actions>
+                <span v-if="importRows.length" class="text-caption text-medium-emphasis ml-2">
+                    {{ selectedKeys.length }} of {{ importRows.length }} selected
+                </span>
+                <v-spacer />
+                <v-btn variant="text" @click="importing = false">Cancel</v-btn>
+                <v-btn
+                    v-if="importRows.length"
+                    color="primary"
+                    :loading="busy"
+                    :disabled="selectedKeys.length === 0"
+                    @click="runImport"
+                >
+                    {{ importLabel }}
+                </v-btn>
+            </v-card-actions>
+        </v-card>
+    </v-dialog>
+
     <v-dialog v-model="hiding" max-width="420">
         <v-card>
             <v-card-title>Hide this entry?</v-card-title>
@@ -122,12 +229,21 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { api, errorMessage, ModerationAction, ModerationKinds } from "@/api/admin";
+import { useDisplay } from "vuetify";
+import {
+    api,
+    errorMessage,
+    ModerationAction,
+    ModerationImportChange,
+    ModerationImportPreview,
+    ModerationKinds,
+} from "@/api/admin";
 import { useNotice } from "@/composables/useNotice";
 import { when } from "@/composables/useFormat";
 import InlineText from "@/components/InlineText.vue";
 
 const { notify } = useNotice();
+const { smAndDown } = useDisplay();
 
 const headers = [
     { title: "When", key: "occurredAt", minWidth: "140px" },
@@ -149,7 +265,7 @@ const kindLabels: Record<string, string> = {
 const sourceLabels: Record<string, string> = {
     Slack: "from Slack",
     Admin: "from the admin panel",
-    Imported: "imported from the old log",
+    Imported: "imported from the list",
 };
 
 const kindOptions = [{ title: "All", value: "" }, ...ModerationKinds.map((k) => ({ title: kindLabels[k], value: k }))];
@@ -164,10 +280,36 @@ const hiding = ref(false);
 const showHidden = ref(false);
 const target = ref<ModerationAction | null>(null);
 const form = reactive({ action: "", reason: "", occurredAt: "" });
+const importing = ref(false);
+const preview = ref<ModerationImportPreview | null>(null);
+const selectedKeys = ref<string[]>([]);
 
 const visibleActions = computed(() =>
     showHidden.value ? actions.value : actions.value.filter((action) => !action.hiddenAt),
 );
+
+const importRows = computed(() =>
+    (preview.value?.changes ?? []).map((change) => ({
+        ...change,
+        was: {
+            occurredAt: previous(change, "occurredAt"),
+            action: previous(change, "action"),
+            reason: previous(change, "reason"),
+            administrator: previous(change, "administrator"),
+        },
+    })),
+);
+
+const importLabel = computed(() => {
+    const selected = importRows.value.filter((row) => selectedKeys.value.includes(row.key));
+    const added = selected.filter((row) => !row.existing).length;
+    const updated = selected.length - added;
+    const entries = (amount: number) => `${amount} ${amount === 1 ? "entry" : "entries"}`;
+    if (added && updated) {
+        return `Add ${added}, update ${updated}`;
+    }
+    return updated ? `Update ${entries(updated)}` : added ? `Add ${entries(added)}` : "Nothing selected";
+});
 
 function rowProps({ item }: { item: ModerationAction }) {
     return item.hiddenAt ? { class: "hidden-entry" } : {};
@@ -233,6 +375,38 @@ async function save() {
     }
 }
 
+type ImportField = "occurredAt" | "action" | "reason" | "administrator";
+
+function previous(change: ModerationImportChange, field: ImportField): string | null {
+    return change.existing && change.existing[field] !== change[field] ? change.existing[field] : null;
+}
+
+async function openImport() {
+    preview.value = null;
+    selectedKeys.value = [];
+    importing.value = true;
+    try {
+        preview.value = await api.moderationImportPreview();
+        selectedKeys.value = preview.value.changes.filter((change) => !change.existing).map((change) => change.key);
+    } catch (failure) {
+        notify(errorMessage(failure, "Could not read the list."), "error");
+        importing.value = false;
+    }
+}
+
+async function runImport() {
+    busy.value = true;
+    try {
+        actions.value = await api.importModeration(selectedKeys.value);
+        notify("List imported.");
+        importing.value = false;
+    } catch (failure) {
+        notify(errorMessage(failure, "Could not import the list."), "error");
+    } finally {
+        busy.value = false;
+    }
+}
+
 function confirmHide(action: ModerationAction) {
     target.value = action;
     hiding.value = true;
@@ -273,6 +447,26 @@ onMounted(load);
 
 :deep(.hidden-entry) {
     opacity: 0.6;
+}
+
+.replaced {
+    text-decoration: line-through;
+    opacity: 0.6;
+}
+
+.import-row td {
+    vertical-align: top;
+    padding-top: 10px !important;
+    padding-bottom: 10px !important;
+}
+
+.import-card-body {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.import-card + .import-card {
+    border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
 .removed {

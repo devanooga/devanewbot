@@ -2,6 +2,8 @@ namespace devanewbot.Api.v0.Controllers;
 
 using System;
 using System.Linq;
+using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using devanewbot.Api.v0.Models.Admin;
 using devanewbot.Data;
@@ -17,12 +19,14 @@ using Microsoft.EntityFrameworkCore;
 public class AdminModerationController(
     DevanewbotContext db,
     ModerationLog moderationLog,
+    ModerationListImport listImport,
     MessageRemoval messageRemoval,
     SlackDirectory slackDirectory,
     AdminIdentity adminIdentity) : ControllerBase
 {
     protected DevanewbotContext Db { get; } = db;
     protected ModerationLog ModerationLog { get; } = moderationLog;
+    protected ModerationListImport ListImport { get; } = listImport;
     protected MessageRemoval MessageRemoval { get; } = messageRemoval;
     protected SlackDirectory SlackDirectory { get; } = slackDirectory;
     protected AdminIdentity AdminIdentity { get; } = adminIdentity;
@@ -124,6 +128,57 @@ public class AdminModerationController(
         action.HiddenAt = null;
         action.HiddenBy = null;
         await Db.SaveChangesAsync();
+        return await List();
+    }
+
+    [HttpGet("import")]
+    public async Task<IActionResult> ImportPreview(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var comparison = await ListImport.Preview(cancellationToken);
+            return Ok(new
+            {
+                comparison.ListRows,
+                comparison.AlreadyLogged,
+                Changes = comparison.Changes.Select(change => new
+                {
+                    change.Row.Key,
+                    change.Row.OccurredAt,
+                    change.Row.Kind,
+                    change.Row.Action,
+                    change.Row.Reason,
+                    change.Row.Administrator,
+                    Existing = change.Existing is null
+                        ? null
+                        : new
+                        {
+                            change.Existing.OccurredAt,
+                            change.Existing.Action,
+                            change.Existing.Reason,
+                            change.Existing.Administrator
+                        }
+                })
+            });
+        }
+        catch (HttpRequestException)
+        {
+            return Error("Could not fetch the list from GitHub.");
+        }
+    }
+
+    [HttpPost("import")]
+    public async Task<IActionResult> Import([FromBody] ModerationImportModel model, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ListImport.Apply(model.Keys, cancellationToken);
+        }
+        catch (HttpRequestException)
+        {
+            return Error("Could not fetch the list from GitHub.");
+        }
+
         return await List();
     }
 

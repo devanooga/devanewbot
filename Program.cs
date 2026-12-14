@@ -65,6 +65,7 @@ builder.Services
     .AddScoped<FinanceImport>()
     .AddScoped<DonationImport>()
     .AddScoped<ModerationLog>()
+    .AddScoped<ModerationListImport>()
     .AddScoped<MessageRemoval>()
     .AddScoped<AdminIdentity>()
     .AddTransient<IChannelBanService, ChannelBanService>()

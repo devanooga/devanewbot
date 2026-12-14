@@ -35,6 +35,22 @@ export interface ModerationAction {
     hiddenBy: string | null;
 }
 
+export interface ModerationImportChange {
+    key: string;
+    occurredAt: string;
+    kind: string;
+    action: string;
+    reason: string;
+    administrator: string;
+    existing: { occurredAt: string; action: string; reason: string; administrator: string } | null;
+}
+
+export interface ModerationImportPreview {
+    listRows: number;
+    alreadyLogged: number;
+    changes: ModerationImportChange[];
+}
+
 export interface ModerationActionInput {
     action: string;
     reason: string;
@@ -396,6 +412,10 @@ export const api = {
         axios.post<ModerationAction[]>("/api/v0/admin/moderation", input).then((r) => r.data),
     updateModeration: (id: string, input: ModerationActionInput) =>
         axios.put<ModerationAction[]>(`/api/v0/admin/moderation/${id}`, input).then((r) => r.data),
+    moderationImportPreview: () =>
+        axios.get<ModerationImportPreview>("/api/v0/admin/moderation/import").then((r) => r.data),
+    importModeration: (keys: string[]) =>
+        axios.post<ModerationAction[]>("/api/v0/admin/moderation/import", { keys }).then((r) => r.data),
     recentMessages: (userId: string, hours: number) =>
         axios
             .get<RecentMessages>("/api/v0/admin/moderation/messages", { params: { userId, hours } })
