@@ -53,11 +53,11 @@ public class PskReporterFeed(
                 if (!client.IsConnected)
                 {
                     await client.ConnectAsync(clientOptions, stoppingToken);
-                    status.Connected(Name);
-                    backoff = TimeSpan.FromSeconds(5);
                 }
 
                 await SyncSubscriptions(client, stoppingToken);
+                status.Connected(Name);
+                backoff = TimeSpan.FromSeconds(5);
                 await Task.Delay(SyncInterval, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
