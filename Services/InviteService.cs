@@ -254,7 +254,9 @@ public class InviteService(
         BlockActionRequest? request = null,
         string? decidedBySlackUserId = null)
     {
-        if (invite.Status is not (InviteStatus.Pending or InviteStatus.Failed))
+        // Only the admin panel can reverse a decline, so two mods clicking opposite Slack buttons still get the "already decided" reply.
+        var reversingDecline = approve && source == InviteDecisionSource.Admin && invite.Status == InviteStatus.Declined;
+        if (invite.Status is not (InviteStatus.Pending or InviteStatus.Failed) && !reversingDecline)
         {
             throw new InvalidOperationException($"{invite.Email} was already {Describe(invite.Status)} by {invite.DecidedBy} on {invite.DecidedAt:yyyy-MM-dd HH:mm} UTC.");
         }

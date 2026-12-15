@@ -85,7 +85,16 @@
             </template>
             <template #[`item.actions`]="{ item }">
                 <div class="d-flex ga-1 justify-end">
-                    <template v-if="item.status === 'Pending' || item.status === 'Failed'">
+                    <v-btn
+                        v-if="item.status === 'Declined'"
+                        size="small"
+                        variant="text"
+                        icon="mdi-restore"
+                        aria-label="Approve instead"
+                        v-tooltip="'Approve instead'"
+                        @click="confirmReapprove(item)"
+                    />
+                    <template v-else-if="item.status === 'Pending' || item.status === 'Failed'">
                         <v-btn
                             size="small"
                             color="success"
@@ -139,6 +148,22 @@
             </v-card-actions>
         </v-card>
     </v-dialog>
+
+    <v-dialog v-model="reapproving" max-width="460">
+        <v-card v-if="reapproveTarget">
+            <v-card-title class="text-wrap">Approve {{ reapproveTarget.email }}?</v-card-title>
+            <v-card-text class="text-medium-emphasis">
+                Declined by {{ reapproveTarget.decidedBy }}<span v-if="reapproveTarget.decidedAt">
+                    on {{ when(reapproveTarget.decidedAt) }}</span
+                >. Approving sends the Slack invite.
+            </v-card-text>
+            <v-card-actions>
+                <v-spacer />
+                <v-btn variant="text" @click="reapproving = false">Cancel</v-btn>
+                <v-btn color="success" :loading="busy" @click="reapprove">Approve</v-btn>
+            </v-card-actions>
+        </v-card>
+    </v-dialog>
 </template>
 
 <script setup lang="ts">
@@ -173,6 +198,8 @@ const busy = ref(false);
 const showDetail = ref(false);
 const detailLoading = ref(false);
 const detail = ref<InviteDetail | null>(null);
+const reapproving = ref(false);
+const reapproveTarget = ref<Invite | null>(null);
 
 const detailRows = computed(() => {
     const invite = detail.value;
@@ -309,6 +336,18 @@ async function decide(invite: Invite, approve: boolean) {
         notify(errorMessage(failure, "Could not update the invite."), "error");
     } finally {
         busy.value = false;
+    }
+}
+
+function confirmReapprove(invite: Invite) {
+    reapproveTarget.value = invite;
+    reapproving.value = true;
+}
+
+async function reapprove() {
+    if (reapproveTarget.value) {
+        await decide(reapproveTarget.value, true);
+        reapproving.value = false;
     }
 }
 
